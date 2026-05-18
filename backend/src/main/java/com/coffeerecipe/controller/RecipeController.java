@@ -1,5 +1,6 @@
 package com.coffeerecipe.controller;
 
+import com.coffeerecipe.model.RecipeAdjustmentRequest;
 import com.coffeerecipe.model.RecipeRequest;
 import com.coffeerecipe.model.RecipeResponse;
 import com.coffeerecipe.service.CoffeeRecipeService;
@@ -21,5 +22,10 @@ public class RecipeController {
     @PostMapping("/generate")
     public RecipeResponse generateRecipe(@Valid @RequestBody RecipeRequest request) {
         return coffeeRecipeService.generateRecipe(request);
+    }
+
+    @PostMapping("/adjust")
+    public RecipeResponse adjustRecipe(@Valid @RequestBody RecipeAdjustmentRequest request) {
+        return coffeeRecipeService.adjustRecipe(request);
     }
 }

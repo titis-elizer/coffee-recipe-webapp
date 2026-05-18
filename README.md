@@ -10,6 +10,8 @@ Full-stack coffee recipe app with a **Spring Boot backend** and **React/Vite fro
 - Beginner-friendly visual recipe steps.
 - Interactive brew timer with active pouring guidance.
 - AI integration via environment variables, with deterministic fallback if no API key is configured.
+- Structured AI recipe generation: when `AI_API_KEY` is configured, the backend asks AI to return a complete JSON recipe, validates/repairs it, then sends it to the UI.
+- AI recipe adjustment endpoint for feedback like sour, bitter, weak, or target goals like sweeter/brighter/stronger.
 
 ## Run Backend
 
@@ -81,3 +83,19 @@ Example request:
   "cups": 1
 }
 ```
+
+`POST /api/recipes/adjust`
+
+Example request:
+
+```json
+{
+  "originalRequest": { "beanName": "Ethiopia Yirgacheffe", "brewMode": "HOT", "cups": 1 },
+  "originalRecipe": {},
+  "adjustmentGoal": "Make sweeter",
+  "tasteFeedback": "a little sharp and thin",
+  "drawdownSeconds": 135
+}
+```
+
+The Spring Boot backend uses the AI model for structured JSON adjustments when `AI_API_KEY` exists. The Vercel fallback route `/api/recipes/adjust` provides safe rule-based adjustments for demos.

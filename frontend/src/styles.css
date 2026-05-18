@@ -35,7 +35,7 @@ h1 { max-width: 780px; margin-bottom: 18px; font-size: clamp(3rem, 7vw, 6.7rem);
 .section-title h2 { margin: 0; font-size: 1.35rem; letter-spacing: -.04em; }
 .compact { margin-top: 10px; }
 .samples { display: flex; flex-wrap: wrap; gap: 8px; }
-.samples button, .timer-actions button { border: 0; border-radius: 999px; background: #f1e2cf; color: #5e3b22; padding: 9px 12px; }
+.samples button, .timer-actions button, .adjust-actions button { border: 0; border-radius: 999px; background: #f1e2cf; color: #5e3b22; padding: 9px 12px; }
 label { display: grid; gap: 8px; color: #725136; font-size: .86rem; font-weight: 800; }
 input, select, textarea { width: 100%; border: 1px solid rgba(96, 61, 35, .14); border-radius: 17px; padding: 13px 14px; background: #fffaf2; color: #2f2117; outline: none; transition: .2s ease; }
 input:focus, select:focus, textarea:focus { border-color: #c47a35; box-shadow: 0 0 0 4px rgba(196,122,53,.12); }
@@ -78,6 +78,13 @@ textarea { min-height: 92px; resize: vertical; }
 .visual-bubble { width: 92px; height: 92px; display: grid; place-items: center; border-radius: 32px; background: rgba(255,255,255,.12); color: #ffdd91; animation: float 2.8s ease-in-out infinite; }
 .recipe-details { display: grid; gap: 18px; }
 .detail-copy { border-bottom: 1px solid rgba(82, 50, 28, .1); padding-bottom: 12px; }
+.ai-adjuster { display: grid; gap: 14px; border-bottom: 1px solid rgba(82, 50, 28, .1); padding-bottom: 18px; }
+.ai-adjuster span { text-transform: uppercase; letter-spacing: .14em; font-size: .72rem; font-weight: 900; color: #c47a35; }
+.ai-adjuster h3 { margin: 4px 0 8px; }
+.adjust-fields { display: grid; grid-template-columns: 1fr 220px; gap: 10px; }
+.adjust-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.adjust-actions button { background: #2d1b11; color: #fff0d6; font-weight: 900; }
+.adjust-actions button:disabled { opacity: .65; cursor: wait; }
 .steps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .step-card { border: 1px solid rgba(82, 50, 28, .1); border-radius: 22px; padding: 18px; background: #fff9f0; transition: .25s ease; }
 .step-card.active { border-color: #c47a35; transform: translateY(-2px); box-shadow: 0 16px 34px rgba(196,122,53,.15); }
@@ -98,6 +105,7 @@ textarea { min-height: 92px; resize: vertical; }
   main { padding: 14px; }
   .hero { border-radius: 24px; padding: 20px; }
   nav, .timer-head, .active-step, .two-col, .steps, .metrics { grid-template-columns: 1fr; }
+  .adjust-fields { grid-template-columns: 1fr; }
   h1 { font-size: 3.2rem; }
   .timer-head h2 { font-size: 3rem; }
   .mode-toggle { grid-template-columns: 1fr; }

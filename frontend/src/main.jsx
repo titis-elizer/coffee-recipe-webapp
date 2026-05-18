@@ -43,8 +43,11 @@ function cueIcon(cue) {
 function App() {
   const [form, setForm] = useState(initialForm);
   const [recipe, setRecipe] = useState(null);
+  const [lastRequest, setLastRequest] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [adjusting, setAdjusting] = useState(false);
   const [error, setError] = useState('');
+  const [feedback, setFeedback] = useState({ tasteFeedback: '', drawdownSeconds: '' });
   const [elapsed, setElapsed] = useState(0);
   const [running, setRunning] = useState(false);
 
@@ -88,18 +91,48 @@ function App() {
     setElapsed(0);
 
     try {
+      const requestPayload = { ...form, cups: Number(form.cups) };
       const response = await fetch(`${API_BASE_URL}/api/recipes/generate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...form, cups: Number(form.cups) }),
+        body: JSON.stringify(requestPayload),
       });
       if (!response.ok) throw new Error(`Backend returned ${response.status}`);
       const data = await response.json();
       setRecipe(data);
+      setLastRequest(requestPayload);
     } catch (err) {
-      setError('Could not generate recipe. Make sure the Spring Boot backend is running on port 8080.');
+      setError('Could not generate recipe. Check the API connection or Vercel function.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const adjustRecipe = async (adjustmentGoal) => {
+    if (!recipe || !lastRequest) return;
+    setAdjusting(true);
+    setError('');
+    setRunning(false);
+    setElapsed(0);
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/recipes/adjust`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          originalRequest: lastRequest,
+          originalRecipe: recipe,
+          adjustmentGoal,
+          tasteFeedback: feedback.tasteFeedback,
+          drawdownSeconds: feedback.drawdownSeconds ? Number(feedback.drawdownSeconds) : null,
+        }),
+      });
+      if (!response.ok) throw new Error(`Backend returned ${response.status}`);
+      setRecipe(await response.json());
+    } catch (err) {
+      setError('Could not adjust recipe. Check the API connection or Vercel function.');
+    } finally {
+      setAdjusting(false);
     }
   };
 
@@ -193,7 +226,7 @@ function App() {
         </form>
 
         <section className="results">
-          {!recipe ? <EmptyState /> : <RecipeView recipe={recipe} elapsed={elapsed} setElapsed={setElapsed} running={running} setRunning={setRunning} activeStep={activeStep} progress={progress} />}
+          {!recipe ? <EmptyState /> : <RecipeView recipe={recipe} elapsed={elapsed} setElapsed={setElapsed} running={running} setRunning={setRunning} activeStep={activeStep} progress={progress} feedback={feedback} setFeedback={setFeedback} adjustRecipe={adjustRecipe} adjusting={adjusting} />}
         </section>
       </section>
     </main>
@@ -204,7 +237,7 @@ function EmptyState() {
   return <div className="panel empty"><BrainCircuit size={42} /><h2>Your recipe output will appear here</h2><p>Generate a recipe to see brew variables, taste profile, pouring visualization and the interactive timer.</p></div>;
 }
 
-function RecipeView({ recipe, elapsed, setElapsed, running, setRunning, activeStep, progress }) {
+function RecipeView({ recipe, elapsed, setElapsed, running, setRunning, activeStep, progress, feedback, setFeedback, adjustRecipe, adjusting }) {
   return (
     <div className="recipe-stack">
       <div className="panel recipe-header">
@@ -242,6 +275,22 @@ function RecipeView({ recipe, elapsed, setElapsed, running, setRunning, activeSt
 
       <div className="panel recipe-details">
         <div className="detail-copy"><h3>Grind recommendation</h3><p>{recipe.grindRecommendation}</p><p><strong>Ratio:</strong> {recipe.ratio} • <strong>Roast:</strong> {recipe.roastGuess} • <strong>Process:</strong> {recipe.processing}</p></div>
+        <div className="ai-adjuster">
+          <div>
+            <span>AI recipe coach</span>
+            <h3>Adjust this recipe after tasting</h3>
+            <p>Tell the AI how you want the cup to change. With a real API key, Spring Boot asks the model for a new validated JSON recipe. On Vercel fallback, this uses safe AI-style adjustment rules.</p>
+          </div>
+          <div className="adjust-fields">
+            <input value={feedback.tasteFeedback} onChange={(e) => setFeedback((value) => ({ ...value, tasteFeedback: e.target.value }))} placeholder="Feedback: sour, bitter, weak, slow drawdown..." />
+            <input type="number" value={feedback.drawdownSeconds} onChange={(e) => setFeedback((value) => ({ ...value, drawdownSeconds: e.target.value }))} placeholder="Actual drawdown seconds" />
+          </div>
+          <div className="adjust-actions">
+            {['Make sweeter', 'Make brighter', 'More body / stronger', 'Reduce bitterness', 'Fix sour or thin cup'].map((goal) => (
+              <button key={goal} disabled={adjusting} onClick={() => adjustRecipe(goal)}>{adjusting ? 'Adjusting...' : goal}</button>
+            ))}
+          </div>
+        </div>
         <div className="steps">
           {recipe.steps.map((step) => <StepCard key={step.step} step={step} active={activeStep?.step === step.step} />)}
         </div>

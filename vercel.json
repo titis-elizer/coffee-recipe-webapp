@@ -8,6 +8,10 @@
       "destination": "/api/recipes/generate"
     },
     {
+      "source": "/api/recipes/adjust",
+      "destination": "/api/recipes/adjust"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }

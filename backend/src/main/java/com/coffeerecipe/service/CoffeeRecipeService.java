@@ -1,9 +1,12 @@
 package com.coffeerecipe.service;
 
+import com.coffeerecipe.model.RecipeAdjustmentRequest;
 import com.coffeerecipe.model.BrewMode;
 import com.coffeerecipe.model.BrewStep;
 import com.coffeerecipe.model.RecipeRequest;
 import com.coffeerecipe.model.RecipeResponse;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -18,17 +21,20 @@ import java.util.Map;
 @Service
 public class CoffeeRecipeService {
     private final RestClient restClient;
+    private final ObjectMapper objectMapper;
     private final String apiKey;
     private final String apiUrl;
     private final String model;
 
     public CoffeeRecipeService(
             RestClient restClient,
+            ObjectMapper objectMapper,
             @Value("${coffee.ai.api-key}") String apiKey,
             @Value("${coffee.ai.api-url}") String apiUrl,
             @Value("${coffee.ai.model}") String model
     ) {
         this.restClient = restClient;
+        this.objectMapper = objectMapper;
         this.apiKey = apiKey;
         this.apiUrl = apiUrl;
         this.model = model;
@@ -42,30 +48,34 @@ public class CoffeeRecipeService {
         }
 
         try {
-            String summary = requestAiSummary(request, fallback);
-            return buildFallbackRecipe(request, true, summary);
+            return requestAiRecipe(buildGenerationPrompt(request, fallback), fallback);
         } catch (RuntimeException ignored) {
             return fallback;
         }
     }
 
-    private String requestAiSummary(RecipeRequest request, RecipeResponse fallback) {
+    public RecipeResponse adjustRecipe(RecipeAdjustmentRequest request) {
+        RecipeRequest original = request.originalRequest();
+        RecipeResponse fallback = buildAdjustedFallbackRecipe(request);
+
+        if (!StringUtils.hasText(apiKey)) {
+            return fallback;
+        }
+
+        try {
+            return requestAiRecipe(buildAdjustmentPrompt(request, fallback), fallback);
+        } catch (RuntimeException ignored) {
+            return fallback;
+        }
+    }
+
+    private RecipeResponse requestAiRecipe(String prompt, RecipeResponse fallback) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("model", model);
-        body.put("temperature", 0.6);
+        body.put("temperature", 0.35);
         body.put("messages", List.of(
-                Map.of("role", "system", "content", "You are a specialty coffee brewing assistant. Return concise practical guidance only."),
-                Map.of("role", "user", "content", "Create guidance for this coffee recipe. Bean: " + request.beanName()
-                        + ", variety: " + safe(request.variety(), "unknown")
-                        + ", roast: " + safe(request.roastProfile(), fallback.roastGuess())
-                        + ", processing: " + safe(request.processing(), "unknown")
-                        + ", flavor goal: " + safe(request.flavorGoal(), "balanced clarity")
-                        + ", brew mode: " + request.brewMode()
-                        + ", method: " + fallback.method()
-                        + ", grind: " + fallback.grindSize()
-                        + ", temperature: " + fallback.temperatureCelsius() + "C"
-                        + ", water: " + fallback.waterGrams() + "g"
-                        + ", coffee: " + fallback.coffeeGrams() + "g. Describe likely taste profile, why this recipe fits, and one adjustment tip in under 90 words.")
+                Map.of("role", "system", "content", "You are a specialty coffee brewing engine. Return ONLY valid JSON. No markdown. No commentary."),
+                Map.of("role", "user", "content", prompt)
         ));
 
         @SuppressWarnings("unchecked")
@@ -84,10 +94,134 @@ public class CoffeeRecipeService {
         if (firstChoice instanceof Map<?, ?> choice && choice.get("message") instanceof Map<?, ?> message) {
             Object content = message.get("content");
             if (content instanceof String text && StringUtils.hasText(text)) {
-                return text.trim();
+                return validateAndRepair(parseRecipeJson(text), fallback);
             }
         }
         throw new IllegalStateException("AI response did not contain content");
+    }
+
+    private RecipeResponse parseRecipeJson(String text) {
+        String cleaned = text.trim()
+                .replaceFirst("^```json\\s*", "")
+                .replaceFirst("^```\\s*", "")
+                .replaceFirst("\\s*```$", "")
+                .trim();
+        try {
+            return objectMapper.readValue(cleaned, RecipeResponse.class);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("AI returned invalid JSON", e);
+        }
+    }
+
+    private String buildGenerationPrompt(RecipeRequest request, RecipeResponse fallback) {
+        return "Generate a safe beginner-friendly manual coffee brew recipe as JSON matching this exact shape: "
+                + schemaDescription()
+                + "\nInput bean data: " + toJson(Map.of(
+                "beanName", safe(request.beanName(), "unknown"),
+                "variety", safe(request.variety(), "unknown"),
+                "roastProfile", safe(request.roastProfile(), fallback.roastGuess()),
+                "processing", safe(request.processing(), fallback.processing()),
+                "flavorGoal", safe(request.flavorGoal(), "balanced clarity"),
+                "brewMode", request.brewMode().name(),
+                "method", fallback.method(),
+                "cups", request.cups() == null ? 1 : request.cups()
+        ))
+                + "\nUse this fallback recipe as baseline but improve it using specialty coffee reasoning: " + toJson(fallback)
+                + "\nConstraints: coffeeGrams 10-80, waterGrams 150-1200, iceGrams 0-600, temperatureCelsius 85-96, steps chronological, targetWaterGrams never above waterGrams, totalBrewSeconds equals final step end. For COLD mode create Japanese iced pour-over with iceGrams > 0.";
+    }
+
+    private String buildAdjustmentPrompt(RecipeAdjustmentRequest request, RecipeResponse fallback) {
+        return "Adjust this coffee recipe based on user feedback and return ONLY the updated RecipeResponse JSON matching this shape: "
+                + schemaDescription()
+                + "\nAdjustment goal: " + request.adjustmentGoal()
+                + "\nTaste feedback: " + safe(request.tasteFeedback(), "not provided")
+                + "\nActual drawdown seconds: " + (request.drawdownSeconds() == null ? "not provided" : request.drawdownSeconds())
+                + "\nOriginal user input: " + toJson(request.originalRequest())
+                + "\nOriginal recipe: " + toJson(request.originalRecipe())
+                + "\nFallback adjusted recipe: " + toJson(fallback)
+                + "\nMake the adjustment concrete in grindRecommendation and aiSummary. Keep recipe safe and beginner-friendly.";
+    }
+
+    private String schemaDescription() {
+        return "{beanName:string, brewMode:'HOT'|'COLD', method:string, roastGuess:string, processing:string, expectedTasteProfile:string[], aiSummary:string, coffeeGrams:number, waterGrams:number, iceGrams:number, waterLiters:number, temperatureCelsius:number, grindSize:string, grindRecommendation:string, ratio:string, totalBrewSeconds:number, steps:[{step:number,title:string,instruction:string,startSecond:number,durationSeconds:number,waterGrams:number,targetWaterGrams:number,visualCue:string}], aiEnhanced:boolean}";
+    }
+
+    private String toJson(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (JsonProcessingException e) {
+            return String.valueOf(value);
+        }
+    }
+
+    private RecipeResponse validateAndRepair(RecipeResponse candidate, RecipeResponse fallback) {
+        if (candidate == null) return fallback;
+        BrewMode mode = candidate.brewMode() == null ? fallback.brewMode() : candidate.brewMode();
+        int coffee = clamp(candidate.coffeeGrams(), 10, 80, fallback.coffeeGrams());
+        int water = clamp(candidate.waterGrams(), 150, 1200, fallback.waterGrams());
+        int ice = mode == BrewMode.COLD ? clamp(candidate.iceGrams(), 50, 600, Math.max(fallback.iceGrams(), 100)) : Math.max(0, candidate.iceGrams());
+        int temp = clamp(candidate.temperatureCelsius(), 85, 96, fallback.temperatureCelsius());
+        List<BrewStep> steps = repairSteps(candidate.steps(), fallback.steps(), water);
+        int totalSeconds = steps.stream().mapToInt(step -> step.startSecond() + step.durationSeconds()).max().orElse(fallback.totalBrewSeconds());
+        return new RecipeResponse(
+                safe(candidate.beanName(), fallback.beanName()), mode, safe(candidate.method(), fallback.method()),
+                safe(candidate.roastGuess(), fallback.roastGuess()), safe(candidate.processing(), fallback.processing()),
+                candidate.expectedTasteProfile() == null || candidate.expectedTasteProfile().isEmpty() ? fallback.expectedTasteProfile() : candidate.expectedTasteProfile(),
+                safe(candidate.aiSummary(), fallback.aiSummary()), coffee, water, ice, (water + ice) / 1000.0, temp,
+                safe(candidate.grindSize(), fallback.grindSize()), safe(candidate.grindRecommendation(), fallback.grindRecommendation()),
+                StringUtils.hasText(candidate.ratio()) ? candidate.ratio() : "1:" + Math.round((water + ice) / (float) coffee),
+                totalSeconds, steps, true
+        );
+    }
+
+    private List<BrewStep> repairSteps(List<BrewStep> candidateSteps, List<BrewStep> fallbackSteps, int totalWater) {
+        if (candidateSteps == null || candidateSteps.isEmpty()) return fallbackSteps;
+        List<BrewStep> repaired = new ArrayList<>();
+        int previousStart = 0;
+        for (int i = 0; i < candidateSteps.size(); i++) {
+            BrewStep step = candidateSteps.get(i);
+            int start = Math.max(previousStart, step.startSecond());
+            int duration = clamp(step.durationSeconds(), 10, 180, 30);
+            int water = clamp(step.waterGrams(), 0, totalWater, 0);
+            int target = clamp(step.targetWaterGrams(), 0, totalWater, Math.min(totalWater, water));
+            repaired.add(new BrewStep(i + 1, safe(step.title(), "Brew step"), safe(step.instruction(), "Follow this step carefully."), start, duration, water, target, safe(step.visualCue(), "kettle")));
+            previousStart = start;
+        }
+        return repaired;
+    }
+
+    private int clamp(int value, int min, int max, int fallback) {
+        if (value <= 0) return fallback;
+        return Math.max(min, Math.min(max, value));
+    }
+
+    private RecipeResponse buildAdjustedFallbackRecipe(RecipeAdjustmentRequest request) {
+        RecipeRequest original = request.originalRequest();
+        String goal = request.adjustmentGoal().toLowerCase(Locale.ROOT);
+        RecipeResponse base = buildFallbackRecipe(original, false, null);
+        int temp = base.temperatureCelsius();
+        String grind = base.grindSize();
+        String extra = "AI fallback adjustment: ";
+        if (goal.contains("sweet")) {
+            temp = Math.max(88, temp - 1);
+            extra += "slightly lower temperature and calmer pours to increase sweetness.";
+        } else if (goal.contains("bright")) {
+            temp = Math.min(96, temp + 1);
+            grind = "Medium-fine";
+            extra += "slightly finer grind and hotter water to lift acidity and aroma.";
+        } else if (goal.contains("strong") || goal.contains("body")) {
+            grind = "Medium-fine";
+            extra += "finer grind and stronger extraction for more body.";
+        } else if (goal.contains("bitter") || safe(request.tasteFeedback(), "").toLowerCase(Locale.ROOT).contains("bitter")) {
+            temp = Math.max(85, temp - 2);
+            grind = "Medium-coarse";
+            extra += "coarser grind and lower temperature to reduce bitterness.";
+        } else {
+            extra += "balanced changes based on the feedback.";
+        }
+        return new RecipeResponse(base.beanName(), base.brewMode(), base.method(), base.roastGuess(), base.processing(), base.expectedTasteProfile(),
+                extra + " " + base.aiSummary(), base.coffeeGrams(), base.waterGrams(), base.iceGrams(), base.waterLiters(), temp,
+                grind, extra + " " + grindRecommendation(grind, base.brewMode(), inferTasteProfile(original)), base.ratio(), base.totalBrewSeconds(), base.steps(), false);
     }
 
     private RecipeResponse buildFallbackRecipe(RecipeRequest request, boolean aiEnhanced, String aiSummary) {
